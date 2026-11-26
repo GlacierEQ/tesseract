@@ -942,7 +942,9 @@ void ColPartitionGrid::ReTypeBlobs(BLOBNBOX_LIST *im_blobs) {
         BLOBNBOX *blob = blob_it.data();
         if (blob->cblob()->area() == 0) {
           // Any blob with zero area is a fake image blob and should be deleted.
-          delete blob->cblob();
+          // Remove it from the list first to avoid a double delete.
+          delete blob->remove_cblob();
+          blob_it.extract();
           delete blob;
         }
       }
@@ -1670,8 +1672,10 @@ void ColPartitionGrid::AccumulatePartDistances(
                                         nontext_map)) {
       continue; // Text not visible the other side of image.
     }
-    if (BLOBNBOX::IsLineType(n_type)) {
-      continue; // Don't use horizontal lines as neighbours.
+    if (BLOBNBOX::IsLineType(n_type) || neighbour->flow() == BTFT_LEADER) {
+      // Don't use horizontal lines as neighbours, and no leaders, which are
+      // dotted or dashed lines.
+      continue;
     }
     int x_gap = std::max(part_box.x_gap(nbox), 0);
     int y_gap = std::max(part_box.y_gap(nbox), 0);

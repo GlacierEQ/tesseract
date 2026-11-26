@@ -15,12 +15,12 @@
 #  include "config_auto.h"
 #endif
 
-#include <allheaders.h>
 #include "bbgrid.h"  // Base class.
 #include "blobbox.h" // BlobNeighbourDir.
 #include "blobs.h"
 #include "colpartition.h"
 #include "helpers.h" // for IntCastRounded
+#include "image.h"   // for Image
 #include "normalis.h"
 #include "textlineprojection.h"
 
@@ -42,6 +42,10 @@ const int kParaPerpDistRatio = 4;
 const int kMinLineSpacingFactor = 4;
 // Maximum tab-stop overrun for horizontal padding, in projection pixels.
 const int kMaxTabStopOverrun = 6;
+// Margin of the projection map around the image, in projection pixels.
+// The gradients are measured up to 3 pixels from the edge of a box, and the
+// map is smoothed over 3 pixels.
+const int kProjectionMargin = 4;
 
 namespace tesseract {
 
@@ -67,10 +71,16 @@ void TextlineProjection::ConstructProjection(TO_BLOCK *input_block, const FCOORD
                                              Image nontext_map) {
   pix_.destroy();
   TBOX image_box(0, 0, pixGetWidth(nontext_map), pixGetHeight(nontext_map));
-  x_origin_ = 0;
-  y_origin_ = image_box.height();
-  int width = (image_box.width() + scale_factor_ - 1) / scale_factor_;
-  int height = (image_box.height() + scale_factor_ - 1) / scale_factor_;
+  // The map has a margin around the image. Without it there is nothing to
+  // compare a text line with which touches the edge of the image, or is so
+  // close to it that the padding of its blobs reaches the edge. Such a line
+  // had no gradient across that edge and did not look like a text line.
+  x_origin_ = -kProjectionMargin * scale_factor_;
+  y_origin_ = image_box.height() + kProjectionMargin * scale_factor_;
+  int width = (image_box.width() + scale_factor_ - 1) / scale_factor_ +
+              2 * kProjectionMargin;
+  int height = (image_box.height() + scale_factor_ - 1) / scale_factor_ +
+               2 * kProjectionMargin;
 
   pix_ = pixCreate(width, height, 8);
   ProjectBlobs(&input_block->blobs, rotation, image_box, nontext_map);
@@ -134,7 +144,7 @@ void TextlineProjection::DisplayProjection() const {
   uint32_t *col_data = pixGetData(pixc);
   for (int y = 0; y < height; ++y, src_data += src_wpl, col_data += col_wpl) {
     for (int x = 0; x < width; ++x) {
-      int pixel = GET_DATA_BYTE(src_data, x);
+      int pixel = Image::getDataByte(src_data, x);
       l_uint32 result;
       if (pixel <= 17) {
         composeRGBPixel(0, 0, pixel * 15, &result);
@@ -281,12 +291,12 @@ int TextlineProjection::VerticalDistance(bool debug, int x, int y1, int y2) cons
   int step = y1 < y2 ? 1 : -1;
   uint32_t *data = pixGetData(pix_) + y1 * wpl;
   wpl *= step;
-  int prev_pixel = GET_DATA_BYTE(data, x);
+  int prev_pixel = Image::getDataByte(data, x);
   int distance = 0;
   int right_way_steps = 0;
   for (int y = y1; y != y2; y += step) {
     data += wpl;
-    int pixel = GET_DATA_BYTE(data, x);
+    int pixel = Image::getDataByte(data, x);
     if (debug) {
       tprintf("At (%d,%d), pix = %d, prev=%d\n", x, y + step, pixel, prev_pixel);
     }
@@ -314,11 +324,11 @@ int TextlineProjection::HorizontalDistance(bool debug, int x1, int x2, int y) co
   int wpl = pixGetWpl(pix_);
   int step = x1 < x2 ? 1 : -1;
   uint32_t *data = pixGetData(pix_) + y * wpl;
-  int prev_pixel = GET_DATA_BYTE(data, x1);
+  int prev_pixel = Image::getDataByte(data, x1);
   int distance = 0;
   int right_way_steps = 0;
   for (int x = x1; x != x2; x += step) {
-    int pixel = GET_DATA_BYTE(data, x + step);
+    int pixel = Image::getDataByte(data, x + step);
     if (debug) {
       tprintf("At (%d,%d), pix = %d, prev=%d\n", x + step, y, pixel, prev_pixel);
     }
@@ -542,7 +552,7 @@ int TextlineProjection::MeanPixelsInLineSegment(const DENORM *denorm, int offset
     count = x_delta * x_step + 1;
     for (int x = start_pt.x; x != end_pt.x; x += x_step) {
       int y = start_pt.y + DivRounded(y_delta * (x - start_pt.x), x_delta);
-      total += GET_DATA_BYTE(data + wpl * y, x);
+      total += Image::getDataByte(data + wpl * y, x);
     }
   } else {
     // Vertical line. Add the offset horizontally.
@@ -559,7 +569,7 @@ int TextlineProjection::MeanPixelsInLineSegment(const DENORM *denorm, int offset
     count = y_delta * y_step + 1;
     for (int y = start_pt.y; y != end_pt.y; y += y_step) {
       int x = start_pt.x + DivRounded(x_delta * (y - start_pt.y), y_delta);
-      total += GET_DATA_BYTE(data + wpl * y, x);
+      total += Image::getDataByte(data + wpl * y, x);
     }
   }
   return DivRounded(total, count);
@@ -636,9 +646,9 @@ void TextlineProjection::IncrementRectangle8Bit(const TBOX &box) {
   uint32_t *data = pixGetData(pix_) + scaled_top * wpl;
   for (int y = scaled_top; y <= scaled_bottom; ++y) {
     for (int x = scaled_left; x <= scaled_right; ++x) {
-      int pixel = GET_DATA_BYTE(data, x);
+      int pixel = Image::getDataByte(data, x);
       if (pixel < 255) {
-        SET_DATA_BYTE(data, x, pixel + 1);
+        Image::setDataByte(data, x, pixel + 1);
       }
     }
     data += wpl;
@@ -666,10 +676,25 @@ void TextlineProjection::ProjectBlobs(BLOBNBOX_LIST *blobs, const FCOORD &rotati
       spreading_horizontally = !spreading_horizontally;
     }
     // Clip to the image before applying the increments.
+    const TBOX padded_box(bbox);
     bbox &= nontext_map_box; // This is in-place box intersection.
     // Check for image pixels before spreading.
     TruncateBoxToMissNonText(middle.x(), middle.y(), spreading_horizontally, nontext_map, &bbox);
     if (bbox.area() > 0) {
+      // Where the box was only stopped by the edge of the image, it goes on
+      // into the margin of the map, as it would in a larger image.
+      if (bbox.left() == nontext_map_box.left()) {
+        bbox.set_left(padded_box.left());
+      }
+      if (bbox.right() == nontext_map_box.right()) {
+        bbox.set_right(padded_box.right());
+      }
+      if (bbox.bottom() == nontext_map_box.bottom()) {
+        bbox.set_bottom(padded_box.bottom());
+      }
+      if (bbox.top() == nontext_map_box.top()) {
+        bbox.set_top(padded_box.top());
+      }
       IncrementRectangle8Bit(bbox);
     }
   }

@@ -28,8 +28,8 @@ AM_INIT_AUTOMAKE([foreign subdir-objects nostdinc])
 
 # Define date of package, etc. Could be useful in auto-generated
 # documentation.
-PACKAGE_YEAR=2025
-PACKAGE_DATE="12/26"
+PACKAGE_YEAR=2026
+PACKAGE_DATE="10/28"
 
 abs_top_srcdir=`AS_DIRNAME([$0])`
 
@@ -302,7 +302,7 @@ m4_define([MY_CHECK_FRAMEWORK],
             [my_cv_framework_$1=no])
      LIBS="$save_LIBS"
     ])
-   if test "$my_cv_framework_$1"="yes"; then
+   if test "$my_cv_framework_$1" = "yes"; then
      AC_DEFINE(AS_TR_CPP([HAVE_FRAMEWORK_$1]), 1,
             [Define if you have the $1 framework])
      AS_TR_CPP([FRAMEWORK_$1])="-framework $1"
@@ -312,6 +312,8 @@ m4_define([MY_CHECK_FRAMEWORK],
 
 case "${host_os}" in
   *darwin* | *-macos10*)
+    test -z "$MACOSX_DEPLOYMENT_TARGET" && MACOSX_DEPLOYMENT_TARGET=$(sw_vers -productVersion 2>/dev/null || echo 10.15)
+    AC_SUBST([MACOSX_DEPLOYMENT_TARGET])
     MY_CHECK_FRAMEWORK([Accelerate])
     if test $my_cv_framework_Accelerate = yes; then
       AM_CPPFLAGS="-DHAVE_FRAMEWORK_ACCELERATE $AM_CPPFLAGS"
@@ -324,7 +326,7 @@ case "${host_os}" in
 esac
 
 # check whether to build tesseract with -fvisibility=hidden -fvisibility-inlines-hidden
-# http://gcc.gnu.org/wiki/Visibility
+# https://gcc.gnu.org/wiki/Visibility
 # https://groups.google.com/g/tesseract-dev/c/l2ZFrpgYkSc/m/_cdYSRDSXuUJ
 AC_MSG_CHECKING([--enable-visibility argument])
 AC_ARG_ENABLE([visibility],
@@ -482,11 +484,11 @@ AS_IF([test "x$with_curl" != xno], [
   fi
 ])
 
-PKG_CHECK_MODULES([LEPTONICA], [lept >= 1.74], [have_lept=true], [have_lept=false])
+PKG_CHECK_MODULES([LEPTONICA], [lept >= 1.80], [have_lept=true], [have_lept=false])
 if $have_lept; then
   CPPFLAGS="$CPPFLAGS $LEPTONICA_CFLAGS"
 else
-  AC_MSG_ERROR([Leptonica 1.74 or higher is required. Try to install libleptonica-dev package.])
+  AC_MSG_ERROR([Leptonica 1.80 or higher is required. Try to install libleptonica-dev package.])
 fi
 
 AM_CONDITIONAL([HAVE_LIBARCHIVE], false)
